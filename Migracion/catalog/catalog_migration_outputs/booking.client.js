@@ -5,8 +5,7 @@ const BOOKING_SERVICE_URL =
 
 const INTERNAL_SERVICE_SECRET =
   process.env.INTERNAL_SERVICE_SECRET ||
-  process.env.GATEWAY_SECRET ||
-  'staype-secret';
+  process.env.GATEWAY_SECRET;
 
 const internalClient = axios.create({
   baseURL: BOOKING_SERVICE_URL,

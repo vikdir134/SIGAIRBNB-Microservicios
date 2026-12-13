@@ -19,6 +19,12 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8761
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8761
+            periodSeconds: 3
+            timeoutSeconds: 2
           env:
             - name: PORT
               value: "8761"

@@ -3,7 +3,7 @@ const axios = require('axios');
 const CATALOG_SERVICE_URL =
   process.env.CATALOG_SERVICE_URL || 'http://catalog-service:8082';
 
-const GATEWAY_SECRET = process.env.GATEWAY_SECRET || 'staype-secret';
+const GATEWAY_SECRET = process.env.GATEWAY_SECRET;
 
 const obtenerPublicacionPorInmueble = async (inmueble_id) => {
   try {

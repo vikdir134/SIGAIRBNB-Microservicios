@@ -1,164 +1,165 @@
-param(
-  [switch]$Reset
-)
+param([switch]$Reset, [switch]$SoloAccesos, [switch]$Detener)
 
 $ErrorActionPreference = "Stop"
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = $OutputEncoding
+Set-Location (Join-Path $PSScriptRoot "..")
+$ns = "staype"
+$frontend = "http://localhost:15173"
 
-$NAMESPACE = "staype"
+function Invoke-Kube {
+    & kubectl --context docker-desktop @args
+    if ($LASTEXITCODE -ne 0) { throw "Fallo kubectl $($args[0]) $($args[1])" }
+}
 
-Write-Host "====================================="
-Write-Host " DEPLOY KUBERNETES - STAYPE"
-Write-Host "====================================="
+function Publish-Settings($name, $path, [switch]$Secret) {
+    if (!(Test-Path $path)) { throw "Falta $path" }
+    if ($Secret) {
+        $manifest = Invoke-Kube create secret generic $name "--from-env-file=$path" -n $ns --dry-run=client -o json
+    } else {
+        $manifest = Invoke-Kube create configmap $name "--from-file=$path" -n $ns --dry-run=client -o json
+    }
+    $manifest | kubectl --context docker-desktop apply -f -
+    if ($LASTEXITCODE -ne 0) { throw "No se pudo configurar $name" }
+}
 
-function Wait-NamespaceDeleted {
-  param(
-    [string]$Name
-  )
+function Start-Deployments([string[]]$names, [switch]$Refresh) {
+    foreach ($name in $names) {
+        $file = ".\k8s\$name.yaml"
+        if (!$Refresh) {
+            Invoke-Kube apply -f $file
+            continue
+        }
 
-  while ($true) {
-    $result = kubectl get namespace $Name --ignore-not-found 2>$null
+        # Un tag por contenido evita que el nodo reutilice una version anterior de :latest.
+        $repo = "staype-microservices-$name"
+        $id = docker image inspect --format '{{.Id}}' $repo
+        if ($LASTEXITCODE -ne 0) { throw "Falta la imagen $repo" }
+        $tag = "$repo" + ":local-" + $id.Substring(7,16)
+        docker tag $repo $tag
+        if ($LASTEXITCODE -ne 0) { throw "No se pudo etiquetar $repo" }
+        $yaml = (Get-Content -Raw $file).Replace("$repo" + ":latest", $tag)
+        # Aplicar en una sola operacion la imagen y la nueva configuracion.
+        $yaml = $yaml.Replace("      labels:", "      annotations:`n        staype.local/deploy: '$runId'`n      labels:")
+        $yaml | kubectl --context docker-desktop apply -f -
+        if ($LASTEXITCODE -ne 0) { throw "No se pudo aplicar $file" }
+    }
+    foreach ($name in $names) {
+        Invoke-Kube rollout status "deployment/$name" -n $ns --timeout=600s
+    }
+}
 
-    if ([string]::IsNullOrWhiteSpace($result)) {
-      break
+function Open-LocalService($service, $local, $remote, $path) {
+    $mapping = "$local" + ":" + $remote
+    $forwardArgs = @(
+        '--context','docker-desktop','port-forward','--address','127.0.0.1','-n',$ns,"svc/$service",$mapping
+    )
+    # Un port-forward queda ligado al pod anterior aunque el Service siga existiendo.
+    # Renovar solo el proceso que coincide con todos los argumentos del proyecto.
+    $expected = $forwardArgs -join ' '
+    $listeners = Get-NetTCPConnection -State Listen -LocalPort $local -ErrorAction SilentlyContinue
+    foreach ($listener in $listeners) {
+        $owner = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)"
+        if (!$owner) { continue }
+        if ($owner.Name -ne 'kubectl.exe' -or !$owner.CommandLine -or
+            !$owner.CommandLine.Trim().EndsWith(" $expected")) {
+            throw "Puerto $local ocupado por $($owner.Name) (PID $($owner.ProcessId)). Se conserva ese proceso."
+        }
+        $old = Get-Process -Id $owner.ProcessId -ErrorAction SilentlyContinue
+        if ($old -and $old.ProcessName -eq 'kubectl' -and !$old.HasExited) {
+            $old.Kill()
+            [void]$old.WaitForExit(5000)
+        }
+    }
+    if ($Detener) { return }
+    $process = Start-Process kubectl.exe -WindowStyle Hidden -PassThru -ArgumentList $forwardArgs
+    for ($i=0; $i -lt 15; $i++) {
+        if ($process.HasExited) { break }
+        try {
+            $response = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$local$path" -TimeoutSec 2
+            if ($response.StatusCode -eq 200 -and !$process.HasExited) {
+                Write-Host "$service disponible en localhost:$local"
+                return
+            }
+        } catch { Start-Sleep -Seconds 1 }
+    }
+    throw "No se pudo abrir $service en localhost:$local. Comprueba los pods de $ns."
+}
+
+if (($Reset -and $SoloAccesos) -or ($Detener -and ($Reset -or $SoloAccesos))) { throw "Opciones incompatibles." }
+if (!$SoloAccesos -and !$Detener) {
+    $runId = [guid]::NewGuid().ToString()
+    Write-Host "Comprobando Docker Desktop y Kubernetes local..."
+    docker info --format '{{.ServerVersion}}'
+    if ($LASTEXITCODE -ne 0) { throw "Inicia Docker Desktop con contenedores Linux." }
+    Invoke-Kube wait --for=condition=Ready nodes --all --timeout=120s
+    & "$PSScriptRoot\init-local.ps1"
+    docker compose -p staype-microservices build
+    if ($LASTEXITCODE -ne 0) { throw "Fallo la construccion de imagenes." }
+
+    if ($Reset) {
+        Invoke-Kube delete namespace $ns --ignore-not-found --wait=true
+    }
+    Invoke-Kube apply -f .\k8s\namespace.yaml
+    Publish-Settings staype-local .\.env -Secret
+    Publish-Settings booking-mysql-initdb .\database\mysql\booking
+    Publish-Settings finance-postgres-initdb .\database\postgres\finance
+    Publish-Settings catalog-sql-initdb .\database\sqlserver\catalog
+    Publish-Settings catalog-init-script .\database\sqlserver\init
+    Publish-Settings config-repo .\config-repo
+    foreach ($service in "auth","catalog","booking","finance") {
+        Publish-Settings "$service-env" ".\$service-service\.env" -Secret
     }
 
-    Write-Host "Esperando eliminacion del namespace $Name..."
-    Start-Sleep -Seconds 3
-  }
+    Write-Host "Iniciando MySQL, PostgreSQL y SQL Server..."
+    Start-Deployments -names @("booking-mysql","finance-postgres","sqlserver")
+    Invoke-Kube delete job sqlserver-init -n $ns --ignore-not-found --wait=true
+    Invoke-Kube apply -f .\k8s\sqlserver-init.yaml
+    try {
+        Invoke-Kube wait --for=condition=complete job/sqlserver-init -n $ns --timeout=600s
+    } finally {
+        Invoke-Kube logs -n $ns job/sqlserver-init
+    }
+
+    Write-Host "Iniciando configuracion, registro y microservicios..."
+    Start-Deployments -names @("config-service","registry-service") -Refresh
+    Start-Deployments -names @("auth-service","catalog-service","booking-service","finance-service") -Refresh
+    Start-Deployments -names @("api-gateway","frontend") -Refresh
+    Invoke-Kube get 'pods,svc' -n $ns
+}
+Open-LocalService registry-service 18761 8761 '/services'
+Open-LocalService api-gateway 18080 8080 '/health'
+Open-LocalService frontend 15173 80 '/'
+
+if ($Detener) {
+    # Detener solo los deployments del proyecto y preservar los tres PVC.
+    $apps = @('frontend','api-gateway','auth-service','catalog-service','booking-service','finance-service','registry-service','config-service')
+    $databases = @('booking-mysql','finance-postgres','sqlserver')
+    foreach ($group in @($apps, $databases)) {
+        $targets = @($group | ForEach-Object { "deployment/$_" })
+        Invoke-Kube scale @targets -n $ns --replicas=0
+        $selector = 'app in (' + ($group -join ',') + ')'
+        $pods = @(Invoke-Kube get pods -l $selector -n $ns -o name)
+        if ($pods.Count) { Invoke-Kube wait --for=delete @pods -n $ns --timeout=180s }
+    }
+    Write-Host "Staype detenido. Los datos permanecen en los volumenes."
+    return
 }
 
-function Create-SecretFromEnvOrEmpty {
-  param(
-    [string]$SecretName,
-    [string]$EnvPath
-  )
-
-  if (Test-Path $EnvPath) {
-    Write-Host "Creando Secret $SecretName desde $EnvPath..."
-    kubectl create secret generic $SecretName --from-env-file=$EnvPath -n $NAMESPACE --dry-run=client -o yaml | kubectl apply -f -
-  } else {
-    Write-Host "ADVERTENCIA: No existe $EnvPath. Se creara Secret vacio: $SecretName"
-    kubectl create secret generic $SecretName -n $NAMESPACE --dry-run=client -o yaml | kubectl apply -f -
-  }
+$registry = Invoke-RestMethod "http://localhost:18761/services" -TimeoutSec 15
+foreach ($service in "auth-service","catalog-service","booking-service","finance-service") {
+    if (!$registry.data.$service) { throw "Falta $service en el registro." }
 }
-
-function Start-PortForward {
-  param(
-    [string]$Name,
-    [string]$Service,
-    [int]$LocalPort,
-    [int]$TargetPort
-  )
-
-  $portInUse = Get-NetTCPConnection -LocalPort $LocalPort -State Listen -ErrorAction SilentlyContinue
-
-  if ($portInUse) {
-    Write-Host "Puerto $LocalPort ya esta en uso. No se abrira otro port-forward para $Name."
-  } else {
-    Write-Host "Abriendo $Name en localhost:$LocalPort..."
-
-    Start-Process powershell.exe -ArgumentList @(
-      "-NoExit",
-      "-Command",
-      "kubectl port-forward -n $NAMESPACE svc/$Service ${LocalPort}:${TargetPort}"
-    )
-
-    Start-Sleep -Seconds 2
-  }
+$body = @{correo="admin@staype.test";password="DemoLocal2026!"} | ConvertTo-Json
+try {
+    $login = Invoke-RestMethod "$frontend/api/auth/login" -Method Post -ContentType "application/json" -Body $body -TimeoutSec 20
+    if (!$login.token -or $login.usuario.roles -notcontains "ADMIN") { throw "Respuesta de login inesperada." }
+    Write-Host "Acceso de prueba correcto por frontend y gateway (ADMIN)."
+} catch {
+    if ([int]$_.Exception.Response.StatusCode -in 401,403) {
+        Write-Warning "Acceso de prueba rechazado. Comprueba si cambiaste la clave del administrador."
+    } else { throw }
 }
-
-Write-Host "`n[1/12] Verificando Docker..."
-docker ps | Out-Null
-
-Write-Host "`n[2/12] Verificando Kubernetes..."
-kubectl get nodes
-
-if ($Reset) {
-  Write-Host "`n[RESET] Eliminando namespace anterior..."
-  kubectl delete namespace $NAMESPACE --ignore-not-found
-  Wait-NamespaceDeleted -Name $NAMESPACE
-}
-
-Write-Host "`n[3/12] Construyendo imagenes Docker..."
-docker compose build
-
-Write-Host "`n[4/12] Creando namespace..."
-kubectl apply -f .\k8s\namespace.yaml
-
-Write-Host "`n[5/12] Creando ConfigMaps..."
-kubectl create configmap booking-mysql-initdb --from-file=.\database\mysql\booking -n $NAMESPACE --dry-run=client -o yaml | kubectl apply -f -
-kubectl create configmap finance-postgres-initdb --from-file=.\database\postgres\finance -n $NAMESPACE --dry-run=client -o yaml | kubectl apply -f -
-kubectl create configmap catalog-sql-initdb --from-file=.\database\sqlserver\catalog -n $NAMESPACE --dry-run=client -o yaml | kubectl apply -f -
-kubectl create configmap catalog-init-script --from-file=.\database\sqlserver\init -n $NAMESPACE --dry-run=client -o yaml | kubectl apply -f -
-kubectl create configmap config-repo --from-file=.\config-repo -n $NAMESPACE --dry-run=client -o yaml | kubectl apply -f -
-
-Write-Host "`n[6/12] Creando Secrets desde archivos .env..."
-Create-SecretFromEnvOrEmpty -SecretName "auth-env" -EnvPath ".\auth-service\.env"
-Create-SecretFromEnvOrEmpty -SecretName "catalog-env" -EnvPath ".\catalog-service\.env"
-Create-SecretFromEnvOrEmpty -SecretName "booking-env" -EnvPath ".\booking-service\.env"
-Create-SecretFromEnvOrEmpty -SecretName "finance-env" -EnvPath ".\finance-service\.env"
-
-Write-Host "`n[7/12] Levantando bases de datos..."
-kubectl apply -f .\k8s\booking-mysql.yaml
-kubectl apply -f .\k8s\finance-postgres.yaml
-kubectl apply -f .\k8s\sqlserver.yaml
-
-Write-Host "`nEsperando bases de datos..."
-kubectl rollout status deployment/booking-mysql -n $NAMESPACE --timeout=180s
-kubectl rollout status deployment/finance-postgres -n $NAMESPACE --timeout=180s
-kubectl rollout status deployment/sqlserver -n $NAMESPACE --timeout=180s
-
-Write-Host "`n[8/12] Inicializando Catalog en SQL Server..."
-kubectl delete job sqlserver-init -n $NAMESPACE --ignore-not-found
-kubectl apply -f .\k8s\sqlserver-init.yaml
-kubectl wait --for=condition=complete job/sqlserver-init -n $NAMESPACE --timeout=300s
-kubectl logs -n $NAMESPACE job/sqlserver-init
-
-Write-Host "`n[9/12] Levantando Config Service y Registry..."
-kubectl apply -f .\k8s\config-service.yaml
-kubectl apply -f .\k8s\registry-service.yaml
-
-kubectl rollout status deployment/config-service -n $NAMESPACE --timeout=180s
-kubectl rollout status deployment/registry-service -n $NAMESPACE --timeout=180s
-
-Write-Host "`n[10/12] Levantando microservicios y API Gateway..."
-kubectl apply -f .\k8s\auth-service.yaml
-kubectl apply -f .\k8s\booking-service.yaml
-kubectl apply -f .\k8s\catalog-service.yaml
-kubectl apply -f .\k8s\finance-service.yaml
-kubectl apply -f .\k8s\api-gateway.yaml
-
-kubectl rollout status deployment/auth-service -n $NAMESPACE --timeout=180s
-kubectl rollout status deployment/booking-service -n $NAMESPACE --timeout=180s
-kubectl rollout status deployment/catalog-service -n $NAMESPACE --timeout=180s
-kubectl rollout status deployment/finance-service -n $NAMESPACE --timeout=180s
-kubectl rollout status deployment/api-gateway -n $NAMESPACE --timeout=180s
-
-Write-Host "`n[11/12] Levantando frontend..."
-kubectl apply -f .\k8s\frontend.yaml
-kubectl rollout status deployment/frontend -n $NAMESPACE --timeout=180s
-
-Write-Host "`n[12/12] Estado final del despliegue..."
-kubectl get pods -n $NAMESPACE
-kubectl get svc -n $NAMESPACE
-
-Write-Host "`n[EXTRA] Abriendo accesos locales con port-forward..."
-
-Start-PortForward -Name "Frontend" -Service "frontend" -LocalPort 15173 -TargetPort 80
-Start-PortForward -Name "API Gateway" -Service "api-gateway" -LocalPort 18080 -TargetPort 8080
-Start-PortForward -Name "Registry" -Service "registry-service" -LocalPort 18761 -TargetPort 8761
-
-Write-Host "`nEsperando que los port-forward levanten..."
-Start-Sleep -Seconds 5
-
-Write-Host "`nAbriendo frontend en el navegador..."
-Start-Process "http://localhost:15173"
-
-Write-Host "`n====================================="
-Write-Host " APLICACION LISTA"
-Write-Host "====================================="
-Write-Host "Frontend:     http://localhost:15173"
-Write-Host "API Gateway:  http://localhost:18080"
-Write-Host "Registry:     http://localhost:18761/services"
-Write-Host ""
-Write-Host "Importante: no cierres las ventanas de PowerShell que se abrieron con port-forward."
+Write-Host "Frontend    $frontend"
+Write-Host "Gateway     http://localhost:18080/health"
+Write-Host "Registro    http://localhost:18761/services"

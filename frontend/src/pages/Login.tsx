@@ -3,8 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import API_URL from '../services/api';
 import { isValidEmail } from '../utils/validators';
 
-const DEMO_EMAIL = import.meta.env.VITE_DEMO_EMAIL || 'jorge.chavezg@unmsm.edu.pe';
-const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD || 'J0rge1201';
+const DEMO_EMAIL = import.meta.env.VITE_DEMO_EMAIL || 'admin@staype.test';
+const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD || 'DemoLocal2026!';
 
 function Login() {
     const navigate = useNavigate();

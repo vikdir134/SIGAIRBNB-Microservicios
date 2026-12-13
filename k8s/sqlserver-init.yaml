@@ -15,8 +15,16 @@ spec:
         - name: sqlserver-init
           image: mcr.microsoft.com/mssql/server:2022-latest
           env:
+            - name: AUTH_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: staype-local
+                  key: AUTH_DB_PASSWORD
             - name: SA_PASSWORD
-              value: "Staype123!"
+              valueFrom:
+                secretKeyRef:
+                  name: staype-local
+                  key: MSSQL_SA_PASSWORD
           command:
             - bash
             - /init/init/init-catalog.sh

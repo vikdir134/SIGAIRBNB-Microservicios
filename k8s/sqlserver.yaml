@@ -30,6 +30,8 @@ metadata:
   namespace: staype
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: sqlserver
@@ -43,11 +45,19 @@ spec:
           image: mcr.microsoft.com/mssql/server:2022-latest
           ports:
             - containerPort: 1433
+          readinessProbe:
+            tcpSocket:
+              port: 1433
+            periodSeconds: 3
+            timeoutSeconds: 2
           env:
             - name: ACCEPT_EULA
               value: "Y"
             - name: MSSQL_SA_PASSWORD
-              value: "Staype123!"
+              valueFrom:
+                secretKeyRef:
+                  name: staype-local
+                  key: MSSQL_SA_PASSWORD
             - name: MSSQL_PID
               value: "Developer"
           volumeMounts:

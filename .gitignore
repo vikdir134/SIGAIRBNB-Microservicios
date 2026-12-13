@@ -1,3 +1,7 @@
 # Dependencias
 node_modules/
 */node_modules/
+
+# Configuracion local
+.env
+.env.local

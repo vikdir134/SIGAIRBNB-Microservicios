@@ -30,6 +30,8 @@ metadata:
   namespace: staype
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: booking-mysql
@@ -43,15 +45,26 @@ spec:
           image: mysql:8.0
           ports:
             - containerPort: 3306
+          readinessProbe:
+            tcpSocket:
+              port: 3306
+            periodSeconds: 3
+            timeoutSeconds: 2
           env:
             - name: MYSQL_ROOT_PASSWORD
-              value: "root"
+              valueFrom:
+                secretKeyRef:
+                  name: staype-local
+                  key: MYSQL_ROOT_PASSWORD
             - name: MYSQL_DATABASE
               value: "staype_booking_db"
             - name: MYSQL_USER
               value: "booking_user"
             - name: MYSQL_PASSWORD
-              value: "booking_pass"
+              valueFrom:
+                secretKeyRef:
+                  name: staype-local
+                  key: MYSQL_PASSWORD
           volumeMounts:
             - name: booking-mysql-storage
               mountPath: /var/lib/mysql

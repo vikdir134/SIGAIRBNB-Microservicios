@@ -1,3 +1,5 @@
+name: staype-microservices
+
 services:
   # Config Service
   config-service:
@@ -38,7 +40,7 @@ services:
     container_name: staype-sqlserver
     environment:
       - ACCEPT_EULA=Y
-      - MSSQL_SA_PASSWORD=Staype123!
+      - MSSQL_SA_PASSWORD=${MSSQL_SA_PASSWORD}
       - MSSQL_PID=Developer
     ports:
       - "1434:1433"
@@ -50,7 +52,8 @@ services:
     image: mcr.microsoft.com/mssql/server:2022-latest
     container_name: staype-sqlserver-init
     environment:
-      - SA_PASSWORD=Staype123!
+      - SA_PASSWORD=${MSSQL_SA_PASSWORD}
+      - AUTH_DB_PASSWORD=${AUTH_DB_PASSWORD}
     volumes:
       - ./database/sqlserver:/init:ro
     command: >
@@ -65,17 +68,17 @@ services:
     image: mysql:8.0
     container_name: staype-booking-mysql
     environment:
-      - MYSQL_ROOT_PASSWORD=root
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
       - MYSQL_DATABASE=staype_booking_db
       - MYSQL_USER=booking_user
-      - MYSQL_PASSWORD=booking_pass
+      - MYSQL_PASSWORD=${MYSQL_PASSWORD}
     ports:
       - "3307:3306"
     volumes:
       - booking_mysql_data:/var/lib/mysql
       - ./database/mysql/booking:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -87,7 +90,7 @@ services:
     environment:
       - POSTGRES_DB=staype_finance_db
       - POSTGRES_USER=finance_user
-      - POSTGRES_PASSWORD=finance_pass
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
     ports:
       - "5433:5432"
     volumes:
@@ -109,22 +112,22 @@ services:
       - PORT=8082
       - SERVICE_NAME=catalog-service
       - REGISTRY_SERVER_URL=http://registry-service:8761
-      - GATEWAY_SECRET=staype-secret
+      - GATEWAY_SECRET=${GATEWAY_SECRET}
 
       - DB_USER=sa
-      - DB_PASSWORD=Staype123!
+      - DB_PASSWORD=${MSSQL_SA_PASSWORD}
       - DB_SERVER=sqlserver
       - DB_DATABASE=staype_catalog_db
       - DB_PORT=1433
       - DB_ENCRYPT=false
       - DB_TRUST_SERVER_CERTIFICATE=true
 
-      - JWT_SECRET=clave_secreta_temporal_sprint1
+      - JWT_SECRET=${JWT_SECRET}
 
-      - CLOUDINARY_CLOUD_NAME=dnir1wgg2
-      - CLOUDINARY_API_KEY=871346184735396
-      - CLOUDINARY_API_SECRET=MMzLLaN3tzQP7ggP9vK8QrjbUD4
-      - CLOUDINARY_FOLDER=sigairbnb/inmuebles
+      - CLOUDINARY_CLOUD_NAME=${CLOUDINARY_CLOUD_NAME:-}
+      - CLOUDINARY_API_KEY=${CLOUDINARY_API_KEY:-}
+      - CLOUDINARY_API_SECRET=${CLOUDINARY_API_SECRET:-}
+      - CLOUDINARY_FOLDER=${CLOUDINARY_FOLDER:-}
 
       - BUSINESS_MIN_YEAR=2024
       - MAX_FUTURE_YEARS=1
@@ -137,7 +140,7 @@ services:
       sqlserver-init:
         condition: service_completed_successfully
 
-  # Auth Service conectado a BD en la nube
+  # Auth Service conectado a SQL Server local
   auth-service:
     build: ./auth-service
     container_name: staype-auth-service
@@ -147,29 +150,31 @@ services:
       - PORT=8081
       - SERVICE_NAME=auth-service
       - REGISTRY_SERVER_URL=http://registry-service:8761
-      - GATEWAY_SECRET=staype-secret
+      - GATEWAY_SECRET=${GATEWAY_SECRET}
 
-      - DB_USER=admin3360160@
-      - DB_PASSWORD=3360160@Am
-      - DB_SERVER=sigaairdnb5.database.windows.net
-      - DB_DATABASE=free-sql-db-9588058
+      - DB_USER=staype_auth_app
+      - DB_PASSWORD=${AUTH_DB_PASSWORD}
+      - DB_SERVER=sqlserver
+      - DB_DATABASE=staype_auth_db
       - DB_PORT=1433
-      - DB_ENCRYPT=true
-      - DB_TRUST_SERVER_CERTIFICATE=false
+      - DB_ENCRYPT=false
+      - DB_TRUST_SERVER_CERTIFICATE=true
       - DB_WAIT_RETRIES=60
       - DB_WAIT_DELAY_MS=5000
-      - JWT_SECRET=clave_secreta_temporal_sprint1
+      - JWT_SECRET=${JWT_SECRET}
 
-      - EMAIL_HOST=smtp.gmail.com
-      - EMAIL_PORT=587
-      - EMAIL_USER=wgfdwgfdgrge@gmail.com
-      - EMAIL_PASSWORD=qegkwtymejmsazck
-      - EMAIL_FROM=Stay.pe <wgfdwgfdgrge@gmail.com>
+      - EMAIL_HOST=${EMAIL_HOST:-}
+      - EMAIL_PORT=${EMAIL_PORT:-}
+      - EMAIL_USER=${EMAIL_USER:-}
+      - EMAIL_PASSWORD=${EMAIL_PASSWORD:-}
+      - EMAIL_FROM=${EMAIL_FROM:-}
 
       - FRONTEND_URL=http://localhost:5173
     depends_on:
       registry-service:
         condition: service_healthy
+      sqlserver-init:
+        condition: service_completed_successfully
 
   # Booking Service
   booking-service:
@@ -181,16 +186,16 @@ services:
       - PORT=8083
       - SERVICE_NAME=booking-service
       - REGISTRY_SERVER_URL=http://registry-service:8761
-      - GATEWAY_SECRET=staype-secret
+      - GATEWAY_SECRET=${GATEWAY_SECRET}
 
-      - JWT_SECRET=clave_secreta_temporal_sprint1
+      - JWT_SECRET=${JWT_SECRET}
       - MAX_RESERVA_DAYS=365
       - MAX_RESERVA_FUTURE_YEARS=1
 
       - BOOKING_MYSQL_HOST=booking-mysql
       - BOOKING_MYSQL_PORT=3306
       - BOOKING_MYSQL_USER=booking_user
-      - BOOKING_MYSQL_PASSWORD=booking_pass
+      - BOOKING_MYSQL_PASSWORD=${MYSQL_PASSWORD}
       - BOOKING_MYSQL_DATABASE=staype_booking_db
 
       - CATALOG_SERVICE_URL=http://catalog-service:8082
@@ -212,8 +217,8 @@ services:
       - SERVICE_NAME=finance-service
 
       - REGISTRY_SERVER_URL=http://registry-service:8761
-      - GATEWAY_SECRET=staype-secret
-      - JWT_SECRET=clave_secreta_temporal_sprint1
+      - GATEWAY_SECRET=${GATEWAY_SECRET}
+      - JWT_SECRET=${JWT_SECRET}
 
       - BUSINESS_MIN_YEAR=2024
       - MAX_FUTURE_YEARS=1
@@ -221,7 +226,7 @@ services:
       - FINANCE_PG_HOST=finance-postgres
       - FINANCE_PG_PORT=5432
       - FINANCE_PG_USER=finance_user
-      - FINANCE_PG_PASSWORD=finance_pass
+      - FINANCE_PG_PASSWORD=${POSTGRES_PASSWORD}
       - FINANCE_PG_DATABASE=staype_finance_db
 
       - BOOKING_SERVICE_URL=http://booking-service:8083
@@ -247,7 +252,7 @@ services:
       - PORT=8080
       - CONFIG_SERVER_URL=http://config-service:8888
       - REGISTRY_SERVER_URL=http://registry-service:8761
-      - GATEWAY_SECRET=staype-secret
+      - GATEWAY_SECRET=${GATEWAY_SECRET}
     depends_on:
       config-service:
         condition: service_healthy
@@ -267,8 +272,8 @@ services:
       context: ./frontend
       args:
         VITE_API_URL: /api
-        VITE_DEMO_EMAIL: jorge.chavezg@unmsm.edu.pe
-        VITE_DEMO_PASSWORD: J0rge1201
+        VITE_DEMO_EMAIL: admin@staype.test
+        VITE_DEMO_PASSWORD: DemoLocal2026!
     container_name: staype-frontend
     ports:
       - "5173:80"

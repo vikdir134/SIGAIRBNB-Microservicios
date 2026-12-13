@@ -12,7 +12,7 @@ const CONFIG_SERVER_URL =
 const REGISTRY_SERVER_URL =
   process.env.REGISTRY_SERVER_URL || 'http://localhost:8761';
 const GATEWAY_SECRET =
-  process.env.GATEWAY_SECRET || 'staype-secret';
+  process.env.GATEWAY_SECRET;
 
 function printBanner() {
   console.log('');

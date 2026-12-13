@@ -19,10 +19,21 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8084
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8084
+            periodSeconds: 3
+            timeoutSeconds: 2
           envFrom:
             - secretRef:
                 name: finance-env
           env:
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: staype-local
+                  key: JWT_SECRET
             - name: PORT
               value: "8084"
 
@@ -39,7 +50,10 @@ spec:
               value: "finance_user"
 
             - name: FINANCE_PG_PASSWORD
-              value: "finance_pass"
+              valueFrom:
+                secretKeyRef:
+                  name: staype-local
+                  key: POSTGRES_PASSWORD
 
             - name: FINANCE_PG_DATABASE
               value: "staype_finance_db"
@@ -54,7 +68,10 @@ spec:
               value: "http://auth-service:8081"
 
             - name: GATEWAY_SECRET
-              value: "staype-secret"
+              valueFrom:
+                secretKeyRef:
+                  name: staype-local
+                  key: GATEWAY_SECRET
 ---
 apiVersion: v1
 kind: Service

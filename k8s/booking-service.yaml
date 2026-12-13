@@ -19,10 +19,21 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8083
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8083
+            periodSeconds: 3
+            timeoutSeconds: 2
           envFrom:
             - secretRef:
                 name: booking-env
           env:
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: staype-local
+                  key: JWT_SECRET
             - name: PORT
               value: "8083"
 
@@ -39,7 +50,10 @@ spec:
               value: "booking_user"
 
             - name: BOOKING_MYSQL_PASSWORD
-              value: "booking_pass"
+              valueFrom:
+                secretKeyRef:
+                  name: staype-local
+                  key: MYSQL_PASSWORD
 
             - name: BOOKING_MYSQL_DATABASE
               value: "staype_booking_db"
@@ -51,7 +65,10 @@ spec:
               value: "http://auth-service:8081"
 
             - name: GATEWAY_SECRET
-              value: "staype-secret"
+              valueFrom:
+                secretKeyRef:
+                  name: staype-local
+                  key: GATEWAY_SECRET
 
             - name: MAX_RESERVA_DAYS
               value: "365"

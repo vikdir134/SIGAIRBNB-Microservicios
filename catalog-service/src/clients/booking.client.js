@@ -3,7 +3,7 @@ const axios = require('axios');
 const BOOKING_SERVICE_URL =
   process.env.BOOKING_SERVICE_URL || 'http://booking-service:8083';
 
-const GATEWAY_SECRET = process.env.GATEWAY_SECRET || 'staype-secret';
+const GATEWAY_SECRET = process.env.GATEWAY_SECRET;
 
 const listarReservasPorRango = async (
   empresa_id,

@@ -8,7 +8,7 @@ const getPostgresPool = () => {
       host: process.env.FINANCE_PG_HOST || 'finance-postgres',
       port: Number(process.env.FINANCE_PG_PORT || 5432),
       user: process.env.FINANCE_PG_USER || 'finance_user',
-      password: process.env.FINANCE_PG_PASSWORD || 'finance_pass',
+      password: process.env.FINANCE_PG_PASSWORD,
       database: process.env.FINANCE_PG_DATABASE || 'staype_finance_db',
       max: 10,
       idleTimeoutMillis: 30000,

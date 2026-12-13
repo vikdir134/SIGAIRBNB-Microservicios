@@ -39,7 +39,7 @@ const validarVariables = () => {
 const main = async () => {
   validarVariables();
 
-  console.log('[auth-service] Esperando conexion a la BD en la nube...');
+  console.log('[auth-service] Esperando conexion a la BD local...');
   console.log('[auth-service] Servidor:', process.env.DB_SERVER);
   console.log('[auth-service] Base de datos:', process.env.DB_DATABASE);
 
@@ -48,9 +48,9 @@ const main = async () => {
 
     try {
       pool = await sql.connect(dbConfig);
-      await pool.request().query('SELECT 1 AS ok');
+      await pool.request().query('SELECT TOP (0) u.usuario_id FROM auth.Usuario u JOIN core.PerfilUsuario p ON p.usuario_id = u.usuario_id');
 
-      console.log('[auth-service] Conexion a BD en la nube establecida correctamente.');
+      console.log('[auth-service] Conexion a BD local establecida correctamente.');
       await pool.close();
       process.exit(0);
     } catch (error) {
@@ -63,7 +63,7 @@ const main = async () => {
       }
 
       if (intento === maxRetries) {
-        console.error('[auth-service] No se pudo conectar a la BD en la nube.');
+        console.error('[auth-service] No se pudo conectar a la BD local.');
         process.exit(1);
       }
 

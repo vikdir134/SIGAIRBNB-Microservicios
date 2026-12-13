@@ -8,7 +8,7 @@ const getMySqlPool = () => {
       host: process.env.BOOKING_MYSQL_HOST || 'booking-mysql',
       port: Number(process.env.BOOKING_MYSQL_PORT || 3306),
       user: process.env.BOOKING_MYSQL_USER || 'booking_user',
-      password: process.env.BOOKING_MYSQL_PASSWORD || 'booking_pass',
+      password: process.env.BOOKING_MYSQL_PASSWORD,
       database: process.env.BOOKING_MYSQL_DATABASE || 'staype_booking_db',
       waitForConnections: true,
       connectionLimit: 10,

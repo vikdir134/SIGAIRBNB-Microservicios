@@ -30,6 +30,8 @@ metadata:
   namespace: staype
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: finance-postgres
@@ -43,13 +45,21 @@ spec:
           image: postgres:16
           ports:
             - containerPort: 5432
+          readinessProbe:
+            tcpSocket:
+              port: 5432
+            periodSeconds: 3
+            timeoutSeconds: 2
           env:
             - name: POSTGRES_DB
               value: "staype_finance_db"
             - name: POSTGRES_USER
               value: "finance_user"
             - name: POSTGRES_PASSWORD
-              value: "finance_pass"
+              valueFrom:
+                secretKeyRef:
+                  name: staype-local
+                  key: POSTGRES_PASSWORD
           volumeMounts:
             - name: finance-postgres-storage
               mountPath: /var/lib/postgresql/data

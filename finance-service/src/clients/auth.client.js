@@ -3,7 +3,7 @@ const axios = require('axios');
 const AUTH_SERVICE_URL =
   process.env.AUTH_SERVICE_URL || 'http://auth-service:8081';
 
-const GATEWAY_SECRET = process.env.GATEWAY_SECRET || 'staype-secret';
+const GATEWAY_SECRET = process.env.GATEWAY_SECRET;
 
 const obtenerEmpresasSecretarioUsuario = async (usuario_id) => {
   try {

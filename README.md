@@ -399,8 +399,8 @@ La migración de datos se realiza progresivamente por dominio. El estado actual
 es el siguiente:
 
 ```txt
-auth-service      → SQL Server / Azure SQL Database
-catalog-service   → SQL Server / Azure SQL Database
+auth-service      → SQL Server local
+catalog-service   → SQL Server local
 booking-service   → MySQL 8, base staype_booking_db
 finance-service   → PostgreSQL 16, base staype_finance_db
 ```
@@ -482,6 +482,7 @@ contenedores.
 ## Construir y levantar todos los servicios
 
 ```bash
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\init-local.ps1
 docker compose up -d --build
 ```
 
@@ -578,400 +579,79 @@ El `api-gateway` se encarga finalmente de enrutar las peticiones hacia los micro
 
 ---
 
-# Despliegue Local con Kubernetes
+# Despliegue local con Kubernetes
 
-Además de Docker Compose, el proyecto incluye una carpeta:
+Desde PowerShell en Windows x64, abre Docker Desktop con contenedores Linux y Kubernetes habilitado. Usa un nodo local del contexto `docker-desktop`, Docker Compose v2 y `kubectl`. Si utilizas el motor WSL 2, habilita WSL 2 y la virtualización. Recomendamos 16 GB de RAM en la laptop y 8 GB disponibles para Docker. La primera compilación descarga imágenes, paquetes y el navegador que usa Finanzas para los PDF.
 
-```txt
-k8s/
-```
+El despliegue genera un archivo `.env` local con claves aleatorias y crea la configuración de cada servicio desde su plantilla. Conserva estos archivos junto con los volúmenes y evita compartirlos. No necesitas instalar SQL Server, MySQL, PostgreSQL, Node.js ni ejecutar scripts SQL manualmente. Abre PowerShell en la carpeta que contiene `docker-compose.yml`.
 
-Esta carpeta contiene los archivos YAML necesarios para desplegar los microservicios en Kubernetes local usando Docker Desktop.
+~~~powershell
+docker version
+docker compose version
+kubectl --context docker-desktop get nodes
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy-k8s.ps1
+~~~
 
-Estructura:
+Cuando el nodo esté en estado `Ready`, el script construye las imágenes y despliega los recursos en el namespace `staype`. Docker Compose solo construye las imágenes. Kubernetes administra los contenedores y sus volúmenes.
 
-```txt
-k8s
-├── namespace.yaml
-├── config-service.yaml
-├── registry-service.yaml
-├── api-gateway.yaml
-├── auth-service.yaml
-├── catalog-service.yaml
-├── booking-service.yaml
-├── booking-mysql.yaml
-├── finance-service.yaml
-└── finance-postgres.yaml
-```
+| Servicio | Motor en el clúster | Inicialización |
+| --- | --- | --- |
+| Identidad | SQL Server, `staype_auth_db` | El Job crea tablas, roles, perfiles, cuentas y permisos de aplicación. |
+| Catálogo | SQL Server, `staype_catalog_db` | El mismo Job carga inmuebles y publicaciones en una base nueva. |
+| Reservas | MySQL | El contenedor carga los scripts de reservas en su primer arranque. |
+| Finanzas | PostgreSQL | El contenedor carga los scripts financieros en su primer arranque. |
 
----
+Identidad y Catálogo usan bases separadas en `sqlserver:1433`. El Job de SQL Server debe terminar antes de continuar con los servicios. El despliegue verifica el registro de los cuatro servicios y prueba el acceso del administrador a través del frontend.
 
-## Requisitos para Kubernetes
+El script abre accesos locales con procesos de `kubectl port-forward` en segundo plano. Abre [la web](http://localhost:15173), [el estado del gateway](http://localhost:18080/health) o [el registro de servicios](http://localhost:18761/services). Si reinicias Docker Desktop, vuelve a ejecutar el script para renovar los accesos. Si los pods ya funcionan y solo necesitas recuperar los accesos, ejecuta el siguiente comando. Renueva los reenvíos de puertos de Staype sin reconstruir imágenes ni modificar las bases de datos.
 
-Cada integrante debe tener:
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy-k8s.ps1 -SoloAccesos
+~~~
 
-```txt
-Docker Desktop
-Kubernetes habilitado en Docker Desktop
-kubectl instalado
-Archivos .env locales
-Imágenes Docker construidas localmente
-```
+### Detener y volver a iniciar
 
-Para verificar Kubernetes:
+Para cerrar los accesos locales y detener primero los servicios y luego las bases, ejecuta desde la carpeta del proyecto con Docker Desktop abierto:
 
-```bash
-kubectl version --client
-```
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy-k8s.ps1 -Detener
+~~~
 
-```bash
-kubectl get nodes
-```
+Los deployments quedan con cero réplicas. Los datos se conservan en los tres volúmenes. Cuando termine, puedes cerrar Docker Desktop. Para volver a iniciar, abre Docker Desktop, espera a que Kubernetes esté listo y ejecuta:
 
-Debe aparecer un nodo en estado `Ready`.
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy-k8s.ps1
+~~~
 
-Ejemplo:
+### Cuentas para la demostración local
 
-```txt
-desktop-control-plane   Ready
-```
+| Correo | Rol | Uso |
+| --- | --- | --- |
+| admin@staype.test | ADMIN | Administración y reportes de la empresa 1 |
+| cliente@staype.test | CLIENTE | Consulta de publicaciones y reservas |
+| secretario@staype.test | SECRETARIO | Gestión de solicitudes de la empresa 1 |
 
----
+La contraseña inicial de las tres cuentas es `DemoLocal2026!`. Son datos ficticios, con correo verificado y contraseñas almacenadas con bcrypt. El botón de demostración usa la cuenta de administración. Estas credenciales son públicas y solo sirven para desarrollo local. No expongas el entorno a Internet.
 
-## Construcción de Imágenes Docker
+Los datos se conservan al repetir el comando de despliegue. No uses `-Reset` para una actualización normal porque elimina el namespace y sus volúmenes. La inicialización no copia usuarios ni datos privados de Azure. Las referencias históricas de otras bases pueden no tener un perfil de demostración. El envío de correo y la subida de imágenes siguen usando proveedores externos.
 
-Kubernetes utilizará las imágenes locales generadas por Docker.
+### Comprobaciones
 
-Antes de aplicar los YAML, construir las imágenes:
+Para verificar las tres cuentas iniciales y las respuestas HTTP de los cuatro microservicios, ejecuta el siguiente comando mientras conserves las claves de demostración.
 
-```bash
-docker compose build
-```
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-k8s.ps1
+~~~
 
-También se puede usar:
+Consulta el estado y los registros del despliegue con estos comandos.
 
-```bash
-docker compose up -d --build
-docker compose down
-```
+~~~powershell
+kubectl --context docker-desktop get pods,svc,pvc -n staype
+kubectl --context docker-desktop logs -n staype job/sqlserver-init
+kubectl --context docker-desktop logs -n staype deployment/auth-service --tail=30
+~~~
 
-Las imágenes esperadas son:
-
-```txt
-sigairbnb-microservicios-config-service
-sigairbnb-microservicios-registry-service
-sigairbnb-microservicios-api-gateway
-sigairbnb-microservicios-auth-service
-sigairbnb-microservicios-catalog-service
-sigairbnb-microservicios-booking-service
-sigairbnb-microservicios-finance-service
-```
-
----
-
-## Crear Namespace
-
-```bash
-kubectl apply -f .\k8s\namespace.yaml
-```
-
-El namespace utilizado es:
-
-```txt
-staype
-```
-
----
-
-## Crear ConfigMap
-
-El `config-service` necesita leer el archivo:
-
-```txt
-config-repo/gateway.json
-```
-
-Para eso se crea un ConfigMap:
-
-```bash
-kubectl create configmap config-repo `
-  --from-file=gateway.json=.\config-repo\gateway.json `
-  -n staype `
-  --dry-run=client -o yaml | kubectl apply -f -
-```
-
----
-
-## Crear Secrets desde los `.env`
-
-Las variables sensibles de los microservicios se cargan mediante Secrets
-creados desde los archivos `.env`.
-
-Actualmente los manifiestos locales todavía incluyen valores de desarrollo
-para PostgreSQL y `GATEWAY_SECRET`. Estos valores sirven para la demostración
-local, pero en un despliegue compartido o productivo también deben trasladarse
-a Secrets y no deben mantenerse escritos directamente en los YAML.
-
-```bash
-kubectl create secret generic auth-env `
-  --from-env-file=.\auth-service\.env `
-  -n staype `
-  --dry-run=client -o yaml | kubectl apply -f -
-
-kubectl create secret generic catalog-env `
-  --from-env-file=.\catalog-service\.env `
-  -n staype `
-  --dry-run=client -o yaml | kubectl apply -f -
-
-kubectl create secret generic booking-env `
-  --from-env-file=.\booking-service\.env `
-  -n staype `
-  --dry-run=client -o yaml | kubectl apply -f -
-
-kubectl create secret generic finance-env `
-  --from-env-file=.\finance-service\.env `
-  -n staype `
-  --dry-run=client -o yaml | kubectl apply -f -
-```
-
----
-
-## Aplicar los YAML de Kubernetes
-
-```bash
-kubectl apply -f .\k8s\
-```
-
-El manifiesto `finance-postgres.yaml` crea un PVC de 1 GiB para conservar los
-datos. Al igual que en Docker Compose, los manifiestos actuales no ejecutan
-automáticamente `finance_schema_postgres.sql`; una instalación nueva necesita
-aplicar el esquema o incorporar un mecanismo de migraciones antes de usar
-Finance.
-
----
-
-## Verificar Pods
-
-```bash
-kubectl get pods -n staype
-```
-
-Resultado esperado:
-
-```txt
-api-gateway        1/1 Running
-auth-service       1/1 Running
-booking-service    1/1 Running
-catalog-service    1/1 Running
-config-service     1/1 Running
-finance-service    1/1 Running
-finance-postgres   1/1 Running
-registry-service   1/1 Running
-```
-
----
-
-## Verificar Services
-
-```bash
-kubectl get svc -n staype
-```
-
-Resultado esperado:
-
-```txt
-api-gateway        NodePort    8080:30080/TCP
-registry-service   NodePort    8761:30761/TCP
-auth-service       ClusterIP   8081/TCP
-catalog-service    ClusterIP   8082/TCP
-booking-service    ClusterIP   8083/TCP
-finance-service    ClusterIP   8084/TCP
-config-service     ClusterIP   8888/TCP
-```
-
----
-
-## Tipos de Service en Kubernetes
-
-En este proyecto se usan principalmente dos tipos:
-
-### ClusterIP
-
-Se usa para microservicios internos:
-
-```txt
-auth-service
-catalog-service
-booking-service
-finance-service
-config-service
-```
-
-Estos servicios solo son accesibles dentro del clúster.
-
-### NodePort
-
-Se usa para servicios que necesitamos probar desde la computadora local:
-
-```txt
-api-gateway
-registry-service
-```
-
-El `api-gateway` es la entrada principal al sistema.
-
-El `registry-service` se expone para poder ver los servicios registrados durante las pruebas.
-
----
-
-## Pruebas con port-forward
-
-En algunos entornos de Docker Desktop, el acceso directo por NodePort puede no funcionar correctamente desde el navegador. Por eso se recomienda usar `kubectl port-forward`.
-
-### Terminal 1: Registry
-
-```bash
-kubectl port-forward -n staype svc/registry-service 18761:8761
-```
-
-Abrir en navegador:
-
-```txt
-http://localhost:18761/services
-```
-
-Resultado esperado:
-
-```json
-{
-  "message": "Servicios registrados",
-  "total": 4,
-  "data": {
-    "auth-service": {},
-    "catalog-service": {},
-    "booking-service": {},
-    "finance-service": {}
-  }
-}
-```
-
-### Terminal 2: API Gateway
-
-```bash
-kubectl port-forward -n staype svc/api-gateway 18080:8080
-```
-
-Probar en navegador:
-
-```txt
-http://localhost:18080/api/recibos/test
-```
-
-Respuesta esperada:
-
-```json
-{
-  "message": "Finance Service funcionando correctamente",
-  "service": "finance-service"
-}
-```
-
----
-
-## Problema común: Registry vacío
-
-En Kubernetes puede ocurrir que el registry aparezca así:
-
-```json
-{
-  "message": "Servicios registrados",
-  "total": 0,
-  "data": {}
-}
-```
-
-Esto ocurre porque Kubernetes no tiene `depends_on` como Docker Compose.
-
-Algunos microservicios pueden iniciar antes de que el `registry-service` esté listo, intentan registrarse, fallan y no vuelven a intentarlo automáticamente.
-
-Solución:
-
-```bash
-kubectl rollout restart deployment/auth-service -n staype
-kubectl rollout restart deployment/catalog-service -n staype
-kubectl rollout restart deployment/booking-service -n staype
-kubectl rollout restart deployment/finance-service -n staype
-kubectl rollout restart deployment/api-gateway -n staype
-```
-
-Luego revisar:
-
-```bash
-kubectl get pods -n staype
-```
-
-Y volver a probar:
-
-```txt
-http://localhost:18761/services
-```
-
----
-
-## Apagar y volver a probar Kubernetes
-
-Cerrar las terminales donde corre `port-forward` no elimina Kubernetes.
-
-Solo se corta el acceso temporal desde la máquina local.
-
-Para volver a probar:
-
-```bash
-kubectl get pods -n staype
-```
-
-Si los pods siguen en `Running`, solo abrir nuevamente los port-forward:
-
-```bash
-kubectl port-forward -n staype svc/registry-service 18761:8761
-```
-
-```bash
-kubectl port-forward -n staype svc/api-gateway 18080:8080
-```
-
----
-
-## Eliminar el despliegue de Kubernetes
-
-Para eliminar todos los recursos del proyecto en Kubernetes:
-
-```bash
-kubectl delete namespace staype
-```
-
-Esto elimina:
-
-```txt
-Pods
-Deployments
-Services
-ConfigMaps
-Secrets
-```
-
-Para volver a desplegar, repetir:
-
-```txt
-1. Crear namespace
-2. Crear ConfigMap
-3. Crear Secrets
-4. Aplicar los YAML
-5. Verificar pods y services
-6. Abrir port-forward
-```
-
----
+El Job `sqlserver-init` debe indicar `Completed`. Los demás pods deben aparecer como `Running` y `1/1`. Si un pod no arranca, revisa `kubectl --context docker-desktop get events -n staype --sort-by=.metadata.creationTimestamp`. Para reconstruir y actualizar, repite el comando de despliegue.
 
 # Integración con Frontend
 
@@ -1210,7 +890,7 @@ API Gateway
 │ Notificaciones        │ Disponibilidad        │ Extensiones           │ Reportes              │
 └──────────────────────┴──────────────────────┴──────────────────────┴──────────────────────┘
    ↓
-auth/catalog → SQL Server o Azure SQL
+auth/catalog → SQL Server local
 booking      → MySQL 8
 finance      → PostgreSQL 16
 ```

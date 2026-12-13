@@ -19,6 +19,12 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 3
+            timeoutSeconds: 2
           env:
             - name: PORT
               value: "8080"
@@ -27,7 +33,10 @@ spec:
             - name: REGISTRY_SERVER_URL
               value: "http://registry-service:8761"
             - name: GATEWAY_SECRET
-              value: "staype-secret"
+              valueFrom:
+                secretKeyRef:
+                  name: staype-local
+                  key: GATEWAY_SECRET
 ---
 apiVersion: v1
 kind: Service
